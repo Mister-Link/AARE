@@ -47,6 +47,9 @@ import net.prototux.aare.car.DashboardInfo
 import net.prototux.aare.home.HomeAction
 import net.prototux.aare.home.HomeHub
 import net.prototux.aare.car.LightSensorFeed
+import androidx.compose.runtime.remember
+import net.prototux.aare.media.AppCarScreen
+import net.prototux.aare.media.MediaApp
 import net.prototux.aare.media.MediaHub
 import net.prototux.aare.media.pickDefaultMediaApp
 import net.prototux.aare.mirror.MirrorScreen
@@ -1140,7 +1143,7 @@ class CarRuntime(
                         when (app.kind) {
                             CarAppKind.MEDIA -> {
                                 val m = mediaApps.firstOrNull { it.packageName == app.packageName }
-                                if (m != null) MediaVideoScreen(this, m, ui.drivingRestricted, mod)
+                                if (m != null) MediaScreen(m, app.id, mod)
                             }
                             CarAppKind.MESSAGING -> MessagingScreen(app, ui.drivingRestricted, this, mod)
                             CarAppKind.PHONE_SCREEN -> MirrorScreen(this, ui.drivingRestricted, mod)
@@ -1189,6 +1192,21 @@ class CarRuntime(
                 )
             }
         }
+    }
+
+    /** A media app's screen: the one it draws itself, if it has one that works, else AARE's. */
+    @Composable
+    private fun MediaScreen(app: MediaApp, appId: String, modifier: Modifier) {
+        var failed by remember(app.carScreen) { mutableStateOf(false) }
+        val own = app.carScreen
+        // The app gets touches only: a car without a touchscreen needs AARE's screens, which a knob can use.
+        if (own == null || failed || !touchscreen) { MediaVideoScreen(this, app, ui.drivingRestricted, modifier); return }
+        val back = remember(app.carScreen) { arrayOfNulls<() -> Boolean>(1) }
+        AppCarScreen(app, own, densityDpi, modifier, onBack = { handler ->
+            back[0]?.let { unregisterScreenBack(appId, it) }
+            back[0] = handler
+            handler?.let { registerScreenBack(appId, it) }
+        }, onFailed = { failed = true })
     }
 
     companion object {

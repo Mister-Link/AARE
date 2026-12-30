@@ -1021,3 +1021,22 @@ authorization is offered only when no other method can work.
   the user turned it off.
 - **The car's notice** when only screen capture is left and it isn't authorized: open AARE on the
   phone, where Android asks.
+
+## Media apps that draw their own car screen
+
+A media app can declare a service for `net.prototux.aare.action.CAR_SCREEN`. AARE then binds it when
+that app is opened and lends it the app's place on the car screen as a `Surface`, over
+`ICarScreen` (`show`, `hide`, `touch`, `back`), instead of drawing its library with AARE's own media
+screens. Asked for by Boodle, whose look those screens can't give it.
+
+- **The app draws in its own process**, on a private virtual display of its own into the surface, as
+  navigation apps do with the Car App Library: no root, no extra permission, and it works with the
+  phone locked (unlike a launched phone app).
+- **Everything else stays AARE's:** the app must still be a media app (`MediaLibraryService` or
+  `MediaBrowserService`), which is what lists it, fills the dashboard's card and answers the car's
+  media keys.
+- **AARE's own screens are the fallback:** when the app draws nothing within 12 seconds, its binding
+  dies, or the car has no touchscreen (the interface carries touches only, so a knob couldn't use it).
+- **Shown while driving**, as AARE's media screens are: AARE can't see what the app draws, so an app
+  that shows video or a keyboard there has to hold them back itself. Only apps the user installed and
+  opened get the surface, as with Car App Library apps that draw on theirs.

@@ -91,6 +91,8 @@ internal class MediaDiscovery(private val context: Context, private val scope: C
                 services.putIfAbsent(si.packageName, ri)
             }
         }
+        val screens = pm.services(Intent(ACTION_CAR_SCREEN)).mapNotNull { it.serviceInfo }.filter { it.exported }
+            .associate { it.packageName to ComponentName(it.packageName, it.name) }
         val car = HashSet<String>()
         val apps = services.values.mapNotNull { ri ->
             val si = ri.serviceInfo
@@ -102,6 +104,7 @@ internal class MediaDiscovery(private val context: Context, private val scope: C
                     service = ComponentName(si.packageName, si.name),
                     label = appInfo.loadLabel(pm).toString(),
                     icon = runCatching { iconBitmap(appInfo.loadIcon(pm), si.packageName, ICON_PX) }.getOrNull(),
+                    carScreen = screens[si.packageName],
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "skipping ${si.packageName}: $e")
@@ -152,6 +155,8 @@ internal class MediaDiscovery(private val context: Context, private val scope: C
         private const val TAG = "AareMediaApps"
         const val ACTION_MEDIA3_LIBRARY = "androidx.media3.session.MediaLibraryService"
         const val ACTION_LEGACY_BROWSER = "android.media.browse.MediaBrowserService"
+        /** A service of a media app that draws the app's own car screen: [net.prototux.aare.screen.ICarScreen]. */
+        const val ACTION_CAR_SCREEN = "net.prototux.aare.action.CAR_SCREEN"
         private const val META_CAR_APPLICATION = "com.google.android.gms.car.application"
         private const val SPOTIFY_PACKAGE = "com.spotify.music"
         private const val ICON_PX = 128

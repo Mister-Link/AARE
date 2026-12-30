@@ -289,6 +289,7 @@ messages" or "reply to Alex that I'm 10 minutes late".
 |---|---|---|
 | Car App Library apps (CoMaps, Organic Maps, OsmAnd, EV charging…) | `androidx.car.app.CarAppService` | yes |
 | Media apps | `MediaBrowserService` / media3 `MediaLibraryService` | yes |
+| Media apps with a car screen of their own | also a `net.prototux.aare.action.CAR_SCREEN` service | yes, drawn by the app |
 | Messaging apps | `<uses name="notification"/>` in `automotive_app_desc`, and the default SMS app | yes, from their notifications |
 | Google Maps, Waze and other apps on Google's private car interface | Android Auto only | with root ([below](#running-the-apps-google-locks-to-android-auto-rooted-phones)) |
 

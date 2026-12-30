@@ -12,6 +12,8 @@ data class MediaApp(
     val service: ComponentName,
     val label: String,
     val icon: Bitmap?,
+    /** The service with the app's own car screen, for an app that draws one (see [AppCarScreen]). */
+    val carScreen: ComponentName? = null,
 )
 
 /** What is playing, from whichever media app is active. */

@@ -59,6 +59,22 @@ internal object ShellWifi {
         }
     }
 
+    /** Turns the phone's Wi-Fi on; false if Shizuku isn't usable or refused. Blocks, not on the main thread. */
+    fun turnOnWifi(context: Context, log: AapLog): Boolean = synchronized(lock) {
+        if (!CaptureMethods.shizukuAvailable()) {
+            log.w("wireless: Shizuku isn't available to turn Wi-Fi on")
+            return false
+        }
+        val helper = Helper.bind(context, log) ?: return false
+        try {
+            val error = runCatching { helper.service.turnOnWifi() }.getOrElse { it.toString() }
+            if (error != null) log.w("wireless: Shizuku couldn't turn Wi-Fi on ($error)")
+            return error == null
+        } finally {
+            helper.unbind()
+        }
+    }
+
     /**
      * Takes back an approval an earlier process gave and couldn't take back (killed or crashed
      * mid-join). Call when the service starts; does nothing without one. If Shizuku isn't usable

@@ -4,8 +4,8 @@ import net.prototux.aare.aap.AapSession
 
 /**
  * Reconnecting a wireless session whose link dropped mid-drive (Wi-Fi interference, the phone
- * roaming off the car's network, a head unit that reset its Wi-Fi). Only a session that had
- * reached the car screen and ended without a bye-bye from either side: Disconnect on the phone,
+ * roaming off the car's network, a head unit that reset its Wi-Fi) or before the car screen came
+ * up. Only a session that ended without a bye-bye from either side: Disconnect on the phone,
  * the car's own bye-bye and the phone's stop all say goodbye first. Turning the ignition off drops
  * the link too, but it also takes the car's Bluetooth down, which ends the reconnecting.
  *
@@ -32,11 +32,18 @@ internal object WirelessReconnect {
 
     /**
      * Whether a session's end looks like a dropped link rather than someone ending it: it failed
-     * (no bye-bye) after reaching the car screen, or, while reconnecting, at any point except a
-     * certificate refusal (which needs the user, not another try).
+     * (no bye-bye) at any point, except a certificate refusal (which needs the user, not another
+     * try). Before the car screen too: an adapter often hangs up on the first connection of a
+     * drive, and nothing else tries again until its Bluetooth reconnects, minutes later or never.
      */
-    fun linkDropped(closedDuring: AapSession.State, error: Throwable?, reconnecting: Boolean, refused: Boolean): Boolean =
-        error != null && !refused && (closedDuring == AapSession.State.RUNNING || reconnecting)
+    fun linkDropped(error: Throwable?, refused: Boolean): Boolean = error != null && !refused
+
+    /**
+     * Whether a Bluetooth disconnect ends the reconnecting. Not when the session died before the car
+     * screen: an adapter hangs up its Bluetooth right after the bootstrap, so there it says nothing
+     * about the ignition, and dialling brings the link back up.
+     */
+    fun bluetoothCounts(closedDuring: AapSession.State): Boolean = closedDuring == AapSession.State.RUNNING
 
     /**
      * Whether to (go on trying to) reconnect: the link dropped, the user didn't end it, wireless is

@@ -24,6 +24,7 @@ import net.prototux.aare.aap.wireless.JoinResult
 import net.prototux.aare.aap.wireless.WifiCredentials
 import net.prototux.aare.aap.wireless.WirelessBootstrap
 import net.prototux.aare.aap.wireless.WirelessBootstrapException
+import net.prototux.aare.aap.wireless.WirelessHandshake
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -81,6 +82,8 @@ class WirelessConnector(context: Context, private val log: AapLog, private val o
          * Android's dialog; the handle it returns is closed once the request is answered.
          */
         val preApproveWifi: ((WifiCredentials) -> AutoCloseable?)? = null,
+        /** Turns the phone's Wi-Fi on when it is off; false if it couldn't. */
+        val turnOnWifi: (() -> Boolean)? = null,
     )
 
     private val context = context.applicationContext
@@ -201,7 +204,7 @@ class WirelessConnector(context: Context, private val log: AapLog, private val o
             }
             try {
                 val socket = openRfcomm(adapter)
-                val net = HeadUnitNetwork(context, log, options.joinTimeoutMs, options.matchBssid, options.preApproveWifi).also { network = it }
+                val net = HeadUnitNetwork(context, log, options.joinTimeoutMs, options.matchBssid, options.preApproveWifi, options.turnOnWifi).also { network = it }
                 val (ip, port) = bootstrap(socket, net)
                 val headUnitNetwork = net.network ?: throw WirelessException("lost the head unit's network")
                 val tcpSocket = connectTcp(headUnitNetwork, ip, port)
@@ -373,7 +376,9 @@ class WirelessConnector(context: Context, private val log: AapLog, private val o
         private fun bootstrapOptions(): WirelessBootstrap.Options {
             var result = options.bootstrap
             val name = runCatching { device.name }.getOrNull()
-            if (WirelessBootstrap.isDongle(name) && dongleQuickTryUsed.compareAndSet(false, true)) {
+            // The adapter handshake is the driver saying it is one, whatever its name.
+            val isAdapter = options.bootstrap.handshake == WirelessHandshake.ADAPTER || WirelessBootstrap.isDongle(name)
+            if (isAdapter && dongleQuickTryUsed.compareAndSet(false, true)) {
                 log.i("wireless: \"$name\" is a wireless adapter: ${WirelessBootstrap.DONGLE_FIRST_MESSAGE_TIMEOUT_MS} ms for its first message")
                 result = result.copy(firstMessageTimeoutMs = WirelessBootstrap.DONGLE_FIRST_MESSAGE_TIMEOUT_MS)
                 quickTry = true

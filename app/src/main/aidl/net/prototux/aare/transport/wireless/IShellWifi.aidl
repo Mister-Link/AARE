@@ -8,6 +8,9 @@ interface IShellWifi {
      */
     String setNetworkRequestsApproved(boolean approved) = 1;
 
+    /** Turns the phone's Wi-Fi on. Returns null when done, else what went wrong. */
+    String turnOnWifi() = 2;
+
     /** Shizuku's user-service teardown call. */
     void destroy() = 16777114;
 }

@@ -625,8 +625,9 @@ class CarSession(
                 try {
                     startProjection(config, rightHandDrive)
                     videoFocusAsks = 0
+                    if (videoStartedMs == 0L) videoStartedMs = SystemClock.elapsedRealtime()
                     main.removeCallbacks(videoFocusCheck)
-                    main.postDelayed(videoFocusCheck, VIDEO_FOCUS_RETRY_MS)
+                    main.postDelayed(videoFocusCheck, StartFocus.QUICK_MS)
                 } catch (e: Exception) {
                     // Never crash the app over one car: end this session and say why.
                     Log.e(TAG, "can't start the projection", e)
@@ -639,6 +640,11 @@ class CarSession(
         override fun onVideoFocus(projected: Boolean) {
             DiagLog.add("video focus: ${if (projected) "projected" else "native"}")
             main.post {
+                if (projected && !shownOnce) {
+                    shownOnce = true
+                    main.removeCallbacks(videoFocusCheck)
+                    if (videoFocusAsks > 0) DiagLog.add("video focus: the car shows AARE ${sinceVideoStartMs() / 1000} s after the start, asked again $videoFocusAsks times")
+                }
                 if (projected) logNextKeyFrame = true
                 encoder?.setSuspended(!projected)
                 // The encoder was paused while the car showed its own screen: time the stall check from here.
@@ -1059,7 +1065,10 @@ class CarSession(
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> if (!down) { pausedForRecording = false; media.pause() }
             KeyEvent.KEYCODE_MEDIA_NEXT -> if (!down) media.next()
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (!down) media.previous()
-            KEYCODE_MEDIA -> if (!down) runtime.ui.app(runtime.ui.activeMediaAppId)?.let(runtime.actions::openApp)
+            KEYCODE_MEDIA -> if (!down) {
+                main.post(::showIfNotShownYet)
+                runtime.ui.app(runtime.ui.activeMediaAppId)?.let(runtime.actions::openApp)
+            }
             KEYCODE_NAVIGATION, KEYCODE_TURN_CARD -> if (!down) runtime.ui.app(runtime.ui.activeNavAppId)?.let(runtime.actions::openApp)
             // The car's dedicated Phone button opens the phone app; the Call/Endcall keys answer and hang up.
             KEYCODE_TEL -> if (!down) runtime.ui.app(CarRuntime.PHONE_ID)?.let(runtime.actions::openApp)
@@ -1253,21 +1262,42 @@ class CarSession(
 
     // The head unit normally answers the focus request sent with START. Some setups (Mazda with an
     // AAWireless dongle) sometimes never do, and the car screen stays black until the driver
-    // switches to the car's own screen and back: ask again a few times while it has said nothing.
+    // switches to the car's own screen and back: keep asking until it showed AARE once (StartFocus).
+    // All main thread.
     private var videoFocusAsks = 0
+    /** When this session's video first started (elapsedRealtime); a restart of the video doesn't move it. */
+    private var videoStartedMs = 0L
+    /** The car has shown the projection in this session: from then on its own screen is the driver's choice. */
+    private var shownOnce = false
+
+    private fun sinceVideoStartMs() = SystemClock.elapsedRealtime() - videoStartedMs
+
     private val videoFocusCheck = object : Runnable {
         override fun run() {
             val ch = video ?: return
-            if (closed || ch.focusHeard) return
-            if (videoFocusAsks >= VIDEO_FOCUS_RETRIES) {
-                DiagLog.add("video focus: the car never answered")
+            if (closed || shownOnce) return
+            val heard = if (ch.focusHeard) "the car keeps its own screen" else "no answer from the car"
+            if (!StartFocus.shouldAsk(shownOnce, sinceVideoStartMs())) {
+                DiagLog.add("video focus: $heard after ${sinceVideoStartMs() / 1000} s and $videoFocusAsks more requests, no more asking")
                 return
             }
             videoFocusAsks++
-            DiagLog.add("video focus: no answer from the car, asking again ($videoFocusAsks/$VIDEO_FOCUS_RETRIES)")
+            if (videoFocusAsks < StartFocus.QUICK_ASKS) DiagLog.add("video focus: $heard, asking again ($videoFocusAsks)")
+            else if (videoFocusAsks == StartFocus.QUICK_ASKS) DiagLog.add("video focus: $heard, asking again ($videoFocusAsks), and on every ${StartFocus.SLOW_MS / 1000} s until it shows AARE")
             ch.requestProjectedFocus()
-            main.postDelayed(this, VIDEO_FOCUS_RETRY_MS)
+            main.postDelayed(this, StartFocus.waitAfter(videoFocusAsks))
         }
+    }
+
+    /**
+     * Picking the phone in the car's menu can send just the media key while the car keeps its own
+     * screen. Until the car has shown AARE once, take it as "show it".
+     */
+    private fun showIfNotShownYet() {
+        val ch = video ?: return
+        if (shownOnce || videoStartedMs == 0L) return
+        DiagLog.add("video focus: the car's media key with its own screen up, asking to be shown")
+        ch.requestProjectedFocus()
     }
 
     // ------------------------------------------------------------------ microphone
@@ -1491,13 +1521,11 @@ class CarSession(
 
     companion object {
         private const val TAG = "AareSession"
-        private const val VIDEO_FOCUS_RETRY_MS = 3_000L
         /** The keys that start, stop or skip media, which [onKey] ignores until there is a car screen. */
         private val MEDIA_KEYS = setOf(
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
         )
-        private const val VIDEO_FOCUS_RETRIES = 3
         const val KEYCODE_MEDIA = 65537
         const val KEYCODE_NAVIGATION = 65538
         const val KEYCODE_RADIO = 65539

@@ -13,18 +13,18 @@ class WirelessReconnectTest {
     private val drop = IOException("read failed")
 
     @Test
-    fun onlyAFailureOnTheCarScreenIsADrop() {
-        assertTrue(WirelessReconnect.linkDropped(State.RUNNING, drop, reconnecting = false, refused = false))
-        assertFalse("a bye-bye from either side", WirelessReconnect.linkDropped(State.RUNNING, null, reconnecting = false, refused = false))
-        assertFalse("never reached the car screen", WirelessReconnect.linkDropped(State.HANDSHAKE, drop, reconnecting = false, refused = false))
-        assertFalse(WirelessReconnect.linkDropped(State.DISCOVERY, drop, reconnecting = false, refused = false))
+    fun aFailureIsADropButAGoodbyeOrARefusalIsNot() {
+        assertTrue(WirelessReconnect.linkDropped(drop, refused = false))
+        assertFalse("a bye-bye from either side", WirelessReconnect.linkDropped(null, refused = false))
+        assertFalse("needs the user", WirelessReconnect.linkDropped(drop, refused = true))
     }
 
     @Test
-    fun whileReconnectingAnEarlyFailureCountsButARefusalDoesNot() {
-        assertTrue(WirelessReconnect.linkDropped(State.HANDSHAKE, drop, reconnecting = true, refused = false))
-        assertFalse(WirelessReconnect.linkDropped(State.HANDSHAKE, drop, reconnecting = true, refused = true))
-        assertFalse(WirelessReconnect.linkDropped(State.RUNNING, null, reconnecting = true, refused = false))
+    fun anAdapterHangingUpItsBluetoothBeforeTheCarScreenIsNotTheIgnition() {
+        assertTrue(WirelessReconnect.bluetoothCounts(State.RUNNING))
+        assertFalse(WirelessReconnect.bluetoothCounts(State.VERSION))
+        assertFalse(WirelessReconnect.bluetoothCounts(State.HANDSHAKE))
+        assertFalse(WirelessReconnect.bluetoothCounts(State.DISCOVERY))
     }
 
     @Test

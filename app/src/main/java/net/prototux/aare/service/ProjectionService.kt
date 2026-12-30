@@ -142,6 +142,8 @@ class ProjectionService : Service() {
     private var reconnectsUsed = 0
     /** When the dropped link that started the current reconnect series went down (elapsedRealtime). */
     private var reconnectDroppedAt = 0L
+    /** Whether a Bluetooth disconnect ends the current series, see [WirelessReconnect.bluetoothCounts]. */
+    private var reconnectBluetoothCounts = true
     /** The user stopped AARE: nothing reconnects by itself after that. */
     private var userEnded = false
     /** Watches the Bluetooth link of the wireless head unit [watchedAddress], see [watchBluetooth]. */
@@ -305,7 +307,10 @@ class ProjectionService : Service() {
                     // An adapter's quick first try is there to be redialled: at once, and not as one of the retries.
                     if (carNotReady && e is WirelessException && e.quickTry && session == null) {
                         log("wireless: redialling the adapter after its quick first try")
-                        continue
+                        // An adapter that said nothing drops its Bluetooth when we hang up and is back about 3 s later.
+                        if (handshake == WirelessHandshake.ADAPTER) delay(ADAPTER_REDIAL_MS)
+                        if (session == null) continue
+                        return@launch
                     }
                     // The head unit started its setup over while we dialled the server it had
                     // announced: dial again at once, to its new one, rather than after a reconnect wait.
@@ -325,6 +330,16 @@ class ProjectionService : Service() {
                     }
                     // The VPN case has its own words: the raw reason (a refused bind) says nothing to the driver.
                     val vpnBlocked = generateSequence<Throwable>(e) { it.cause }.any { it is WirelessVpnBlockedException }
+                    // An adapter whose network or Bluetooth service wasn't up yet: its Bluetooth stays
+                    // connected, so no new connect broadcast comes to start this again.
+                    if (handshake == WirelessHandshake.ADAPTER && !vpnBlocked && retryWhenNotReady && retries < WIRELESS_RETRIES && session == null) {
+                        retries++
+                        val wait = ADAPTER_REDIAL_MS * retries
+                        log("wireless: trying the adapter again in ${wait / 1000} s ($retries/$WIRELESS_RETRIES)")
+                        delay(wait)
+                        if (session == null) continue
+                        return@launch
+                    }
                     val why = if (vpnBlocked) getString(R.string.wireless_error_vpn_blocks_car_wifi) else e.message
                     _state.update { it.copy(status = getString(R.string.notif_status_not_connected), lastError = why) }
                     return@launch
@@ -357,7 +372,8 @@ class ProjectionService : Service() {
         WirelessConnector(this, DiagAapLog, WirelessConnector.Options(bootstrap = WirelessBootstrap.Options(
             deviceSerial = settings.instanceId, instanceId = settings.instanceId, deviceName = phoneName,
             phoneWifiFrequencies = ::phoneWifiFrequencies, handshake = handshake),
-            preApproveWifi = { credentials -> approveWifi(address, credentials) }))
+            preApproveWifi = { credentials -> approveWifi(address, credentials) },
+            turnOnWifi = { settings.companionWifiShizuku && ShellWifi.turnOnWifi(this, DiagAapLog) }))
 
     /**
      * The handshake for a connection to [address] (Wireless compatibility), logged with why when it
@@ -385,7 +401,7 @@ class ProjectionService : Service() {
                 android.bluetooth.BluetoothDevice.BOND_BONDED
         }.getOrDefault(false)
         return WirelessReconnect.shouldReconnect(linkDropped, userEnded, settings.wireless, bonded,
-            bluetoothDisconnected = WirelessReconnect.bluetoothWentDown(bluetoothDownAt, reconnectDroppedAt))
+            bluetoothDisconnected = reconnectBluetoothCounts && WirelessReconnect.bluetoothWentDown(bluetoothDownAt, reconnectDroppedAt))
     }
 
     /**
@@ -449,7 +465,7 @@ class ProjectionService : Service() {
                 if (destroyed || device?.address?.equals(address, ignoreCase = true) != true) return
                 bluetoothDownAt = SystemClock.elapsedRealtime()
                 // Waiting for the next attempt: stop now. An attempt under way fails by itself, and the next is not made.
-                if (reconnectJob?.isActive == true && wirelessJob?.isActive != true && session == null) endReconnecting("the car's Bluetooth disconnected")
+                if (reconnectBluetoothCounts && reconnectJob?.isActive == true && wirelessJob?.isActive != true && session == null) endReconnecting("the car's Bluetooth disconnected")
             }
         }
         // Sent by the Bluetooth stack, which is not our uid: exported.
@@ -730,9 +746,11 @@ class ProjectionService : Service() {
             CertificateUpdates.refresh(this@ProjectionService)
             watchedAddress?.let { address ->
                 reconnectsUsed = WirelessReconnect.usedAfter(SystemClock.elapsedRealtime() - sessionStart, reconnectsUsed)
-                val dropped = WirelessReconnect.linkDropped(session.closedDuring, session.closeError,
-                    reconnecting = reconnectsUsed > 0, refused = pinRefusal != null || certificateRefusal != null)
-                if (dropped && reconnectsUsed == 0) reconnectDroppedAt = SystemClock.elapsedRealtime()
+                val dropped = WirelessReconnect.linkDropped(session.closeError, refused = pinRefusal != null || certificateRefusal != null)
+                if (dropped && reconnectsUsed == 0) {
+                    reconnectDroppedAt = SystemClock.elapsedRealtime()
+                    reconnectBluetoothCounts = WirelessReconnect.bluetoothCounts(session.closedDuring)
+                }
                 if (reconnectWanted(address, dropped)) reconnectWireless(address) else if (reconnectJob?.isActive != true) endReconnecting(null)
             }
             // A USB link that dropped while still plugged in usually comes back: retry a few times.
@@ -1024,6 +1042,8 @@ class ProjectionService : Service() {
         /** LAN sessions kept listening after dropping before the version exchange, before giving up on it. */
         private const val LAN_VERSION_DROP_RETRIES = 2
         private const val WIRELESS_RETRY_DELAY_MS = 10_000L
+        /** Before dialling an adapter again: its Bluetooth is back about 3 s after a hang-up. */
+        private const val ADAPTER_REDIAL_MS = 4_000L
         /** Immediate redials after a head unit restarted its wireless setup mid-attempt, per connection. */
         private const val WIRELESS_RESTART_REDIALS = 2
         const val ACTION_USB = "net.prototux.aare.USB"

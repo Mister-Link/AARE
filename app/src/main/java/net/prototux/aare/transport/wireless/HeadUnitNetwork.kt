@@ -14,6 +14,7 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import net.prototux.aare.aap.AapLog
 import net.prototux.aare.aap.wireless.JoinResult
@@ -45,6 +46,8 @@ internal class HeadUnitNetwork(
     private val matchBssid: Boolean = true,
     /** Called right before the network request; the handle it returns is closed (in a finally) once the request is answered. */
     private val preApprove: ((WifiCredentials) -> AutoCloseable?)? = null,
+    /** Turns the phone's Wi-Fi on when it is off (an app can't by itself); false if it couldn't. */
+    private val turnOnWifi: (() -> Boolean)? = null,
 ) {
     private val context = context.applicationContext
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
@@ -65,7 +68,7 @@ internal class HeadUnitNetwork(
     /** Blocks until the phone has an IPv4 address on the head unit's network, or fails. */
     fun join(credentials: WifiCredentials): JoinResult {
         if (released) return JoinResult.Failed(WppStatus.WIFI_NETWORK_UNAVAILABLE, "cancelled")
-        if (wifi?.isWifiEnabled != true) {
+        if (wifi?.isWifiEnabled != true && !wifiTurnedOn()) {
             // Apps cannot turn Wi-Fi on since Android 10; the head unit shows its own hint for this status.
             return JoinResult.Failed(WppStatus.PHONE_WIFI_DISABLED, "Wi-Fi is turned off on the phone")
         }
@@ -132,6 +135,19 @@ internal class HeadUnitNetwork(
             // The approval covers every AARE request while it is on: only this join needed it.
             approval?.let { runCatching { it.close() } }
         }
+    }
+
+    /** Has [turnOnWifi] turn Wi-Fi on and waits until it is: whether it is on now. */
+    private fun wifiTurnedOn(): Boolean {
+        val turnOn = turnOnWifi ?: return false
+        log.i("wireless: Wi-Fi is turned off on the phone, turning it on for the car")
+        if (!runCatching(turnOn).getOrDefault(false)) return false
+        val until = SystemClock.elapsedRealtime() + WIFI_ON_WAIT_MS
+        while (wifi?.isWifiEnabled != true) {
+            if (released || SystemClock.elapsedRealtime() > until) return false
+            Thread.sleep(200)
+        }
+        return true
     }
 
     /** Drops the network request (Android then disconnects from the head unit). Idempotent. */
@@ -304,5 +320,6 @@ internal class HeadUnitNetwork(
 
     private companion object {
         const val EXISTING_LOOKUP_MS = 700L
+        const val WIFI_ON_WAIT_MS = 8_000L
     }
 }

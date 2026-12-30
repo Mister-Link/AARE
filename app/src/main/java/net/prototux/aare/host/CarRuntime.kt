@@ -839,7 +839,7 @@ class CarRuntime(
         finished.remove(id)
         connections[id]?.let { return it }
         val info = carApps[id] ?: return null
-        return CarAppConnection(context, info, this).also { connections[id] = it }
+        return CarAppConnection(context, info, this, preview = !primary).also { connections[id] = it }
     }
 
     /** The connection the car screen draws: like [connection], but doesn't start an app that finished itself again. */

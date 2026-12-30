@@ -77,6 +77,8 @@ class CarAppConnection(
     private val env: HostEnvironment,
     /** The instrument cluster's session of a navigation app (FEATURE_CLUSTER), not its main one. */
     val cluster: Boolean = false,
+    /** The on-phone preview: an app the dashboard started by itself mustn't open its phone screens over it. */
+    private val preview: Boolean = false,
 ) {
     enum class Status { IDLE, CONNECTING, READY, FAILED }
 
@@ -154,11 +156,18 @@ class CarAppConnection(
     @Volatile private var mic: MicPipe? = null
     /** Counts [connect] attempts, so a timeout only ends the attempt it was started for. */
     private var connectSeq = 0
+    /** Someone opened the app, rather than the dashboard showing it by itself. */
+    private var opened = false
 
     // ------------------------------------------------------------------ public API (main thread)
 
     /** Binds the app. [intent] is delivered to its Session.onCreateScreen (e.g. a navigation request). */
     fun connect(intent: Intent? = null) {
+        opened = true
+        bind(intent)
+    }
+
+    private fun bind(intent: Intent? = null) {
         if (status == Status.CONNECTING || status == Status.READY) {
             intent?.let { newIntent(it) }
             return
@@ -178,8 +187,9 @@ class CarAppConnection(
         if (cluster) SessionInfoIntentEncoder.encode(SessionInfo(SessionInfo.DISPLAY_TYPE_CLUSTER, "aare-cluster"), bindIntent)
         // CarContext.requestPermissions makes the app start its own permission screen on the phone,
         // from its service: a background activity start, which Android blocks. Since Android 14 the
-        // host's binding can allow it, as long as the host itself is in the foreground.
-        val allowActivityStarts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) Context.BIND_ALLOW_ACTIVITY_STARTS else 0
+        // host's binding can allow it, as long as the host itself is in the foreground. Google Maps also opens its
+        // first-run screen that way on every start, which put Maps over the preview as soon as it opened.
+        val allowActivityStarts = if ((opened || !preview) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) Context.BIND_ALLOW_ACTIVITY_STARTS else 0
         val ok = runCatching {
             context.bindService(bindIntent, serviceConnection,
                 Context.BIND_AUTO_CREATE or Context.BIND_INCLUDE_CAPABILITIES or Context.BIND_IMPORTANT or allowActivityStarts)
@@ -196,7 +206,7 @@ class CarAppConnection(
         else if (v && (status == Status.IDLE || status == Status.FAILED)) {
             // Opened again: a fresh set of reconnects, not what was left from the last time it gave up.
             retries = 0
-            connect()
+            bind()
         }
     }
 
@@ -295,7 +305,7 @@ class CarAppConnection(
         unbind()
         status = Status.IDLE
         // The surface stays: the new session gets it as soon as it asks for one.
-        connect()
+        bind()
     }
 
     fun surfaceDestroyed(owner: Any) {
@@ -471,7 +481,7 @@ class CarAppConnection(
         // Never up since the last crash: no time up at all.
         retries = retriesAfterCrash(retries, if (readyAt == 0L) 0L else android.os.SystemClock.elapsedRealtime() - readyAt)
         readyAt = 0L
-        if (visible && retries++ < 3) main.postDelayed({ if (visible && status == Status.FAILED) connect() }, 1_000L * retries)
+        if (visible && retries++ < 3) main.postDelayed({ if (visible && status == Status.FAILED) bind() }, 1_000L * retries)
         // Given up: say so, so the driver knows the app is the trouble, not the car screen.
         else if (visible) error = context.getString(R.string.carapp_error_stopped_repeatedly, info.label)
     }
